@@ -1,3 +1,4 @@
+
 class ConsultationManager:
 
     def __init__(self):

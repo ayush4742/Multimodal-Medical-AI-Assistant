@@ -231,11 +231,6 @@ MEDICAL KNOWLEDGE
         # Prepare Prompt
         # -----------------------------
 
-        prompt = self.prepare_prompt(
-            patient_text,
-            system_prompt
-        )
-
         # -----------------------------
         # Vision Analysis
         # -----------------------------
@@ -243,6 +238,11 @@ MEDICAL KNOWLEDGE
         doctor_response = decision["message"]
 
         if image_path:
+
+            prompt = self.prepare_prompt(
+                patient_text,
+                system_prompt
+            )
 
             vision_response = analyze_image_safe(
 
