@@ -5,6 +5,8 @@
 # VoiceBot UI with Gradio
 
 import os
+import threading
+import time
 import gradio as gr
 print("1. Starting")
 
@@ -33,6 +35,56 @@ Dont respond as an AI model in markdown, your answer should mimic that of an act
 Keep your answer concise (max 2 sentences). No preamble, start your answer right away please. make the interface like gpt"""
 
 
+def _is_final_report_stage(history, image_filepath):
+    """
+    Detects whether this turn will trigger the final assessment & PDF report
+    (so live % progress is shown ONLY on the final stage, while normal turns
+    keep Gradio's standard processing indicator).
+    """
+    if image_filepath is not None:
+        return True
+
+    try:
+        for attr in ("is_complete", "completed", "ready_for_report", "final_stage"):
+            if hasattr(consultation_manager, attr) and getattr(consultation_manager, attr):
+                return True
+
+        q_count = getattr(consultation_manager, "question_count", None)
+        max_q = getattr(consultation_manager, "max_questions", 5)
+        if isinstance(q_count, int) and q_count >= (max_q - 1):
+            return True
+    except Exception:
+        pass
+
+    user_turns = sum(1 for msg in history if msg.get("role") == "user")
+    return user_turns >= 4
+
+
+def _progress_stage_label(pct: int) -> str:
+    if pct < 25:
+        return "Analyzing patient symptoms..."
+    if pct < 50:
+        return "Retrieving clinical knowledge..."
+    if pct < 75:
+        return "Generating doctor assessment..."
+    if pct < 90:
+        return "Synthesizing doctor's voice..."
+    return "Formatting & compiling PDF report..."
+
+
+def _build_progress_html(pct: int, label: str) -> str:
+    return (
+        f"<div class='report-status-wait'>"
+        f"<div style='display:flex;justify-content:space-between;margin-bottom:4px;'>"
+        f"<span>⏳ {label}</span><span><b>{pct}%</b></span>"
+        f"</div>"
+        f"<div style='width:100%;height:6px;background:#1f2937;border-radius:999px;overflow:hidden;'>"
+        f"<div style='width:{pct}%;height:100%;background:linear-gradient(90deg,#10b981,#34d399);transition:width 0.4s ease;'></div>"
+        f"</div>"
+        f"</div>"
+    )
+
+
 # ---------------- UI ---------------- #
 # -----------------------------
 # Chat Handler
@@ -55,40 +107,98 @@ def send_message(
         and
         audio_filepath is None
     ):
-        return (
+        yield (
             history,
             history,
             "",
             None,
-            None
+            None,
+            ""
         )
+        return
+
+    display_user_msg = patient_text.strip() if (patient_text and patient_text.strip()) else "🎤 Voice message"
+    is_final = _is_final_report_stage(history, image_filepath)
 
     # -----------------------------
-    # Doctor Engine
+    # Run Doctor Engine in Background Thread so UI can stream live %
     # -----------------------------
-    try:
-        result = doctor_engine.run(
-            patient_text=patient_text,
-            audio_path=audio_filepath,
-            image_path=image_filepath,
-            system_prompt=system_prompt
+    worker_state = {"result": None, "error": None, "done": False}
+
+    def _run_engine():
+        try:
+            worker_state["result"] = doctor_engine.run(
+                patient_text=patient_text,
+                audio_path=audio_filepath,
+                image_path=image_filepath,
+                system_prompt=system_prompt
+            )
+        except Exception as exc:
+            worker_state["error"] = exc
+        finally:
+            worker_state["done"] = True
+
+    thread = threading.Thread(target=_run_engine, daemon=True)
+    thread.start()
+
+    if is_final:
+        # Stream smooth dynamic percentage from 8% up to 96% until backend finishes
+        start_time = time.time()
+        pct = 8
+        while not worker_state["done"]:
+            elapsed = time.time() - start_time
+            # Smooth asymptotic curve: reaches ~50% at 15s, ~80% at 35s, caps at 96%
+            pct = min(96, max(8, int(96 * (1 - pow(2.71828, -elapsed / 22.0)))))
+            stage_label = _progress_stage_label(pct)
+
+            temp_history = list(history)
+            temp_history.append({"role": "user", "content": display_user_msg})
+            temp_history.append({
+                "role": "assistant",
+                "content": f"⏳ {stage_label} ({pct}%)"
+            })
+
+            yield (
+                temp_history,
+                history,
+                "",
+                None,
+                None,
+                _build_progress_html(pct, "Preparing report...")
+            )
+            time.sleep(0.8)
+    else:
+        # Normal turns: show user message immediately and keep Gradio's processing sign active
+        temp_history = list(history)
+        temp_history.append({"role": "user", "content": display_user_msg})
+        yield (
+            temp_history,
+            history,
+            "",
+            None,
+            None,
+            ""
         )
-    except Exception as e:
-        print(f"[DOCTOR ENGINE ERROR] {e}")
-        user_msg = patient_text.strip() if patient_text else "[Voice Message]"
-        history.append({"role": "user", "content": user_msg})
+        thread.join()
+
+    if worker_state["error"] is not None:
+        print(f"[DOCTOR ENGINE ERROR] {worker_state['error']}")
+        history.append({"role": "user", "content": display_user_msg})
         history.append({
             "role": "assistant",
             "content": "Sorry, I encountered a temporary server issue while processing your request. Please try sending your message again."
         })
-        return (
+        yield (
             history,
             history,
             "",
             None,
-            None
+            None,
+            ""
         )
+        return
 
+    result = worker_state["result"]
     print("=" * 50)
     print(result)
     print(type(result))
@@ -100,7 +210,7 @@ def send_message(
     history.append(
         {
             "role": "user",
-            "content": result.get("patient", patient_text or "")
+            "content": result.get("patient", display_user_msg)
         }
     )
 
@@ -130,15 +240,21 @@ def send_message(
     if not report_out or not os.path.exists(report_out) or os.path.getsize(report_out) == 0:
         report_out = None
 
+    status_html = (
+        "<div class='report-status-ready'>✅ Report Ready (100%) — Download below</div>"
+        if report_out else ""
+    )
+
     # -----------------------------
-    # Return
+    # Final Return
     # -----------------------------
-    return (
+    yield (
         history,
         history,
         "",
         audio_out,
-        report_out
+        report_out,
+        status_html
     )
 
 
@@ -155,12 +271,13 @@ def clear_chat():
         [],
         "",
         None,
-        None
+        None,
+        ""
     )
 
 
 # -----------------------------
-# ChatGPT Style UI (65% Width Centered, Zero Text Overflow)
+# ChatGPT Style UI (80% Width Centered, Compact Bubbles + Live % Progress)
 # -----------------------------
 
 CUSTOM_CSS = """
@@ -179,7 +296,7 @@ CUSTOM_CSS = """
     --danger: #ef4444;
     --radius-btn: 10px;
     --radius-input: 12px;
-    --radius-bubble: 14px;
+    --radius-bubble: 12px;
 }
 
 * {
@@ -195,12 +312,12 @@ html, body {
     min-height: 100vh !important;
 }
 
-/* Centered 65% Width & 100% Height Container */
+/* Centered 80% Width & 100% Height Container */
 .gradio-container {
     background: var(--bg-main) !important;
     color: var(--text-main) !important;
-    width: 65% !important;
-    max-width: 65% !important;
+    width: 80% !important;
+    max-width: 80% !important;
     min-height: 100vh !important;
     margin: 0 auto !important;
     padding: 8px 14px !important;
@@ -208,33 +325,53 @@ html, body {
     border-right: 1px solid var(--border-color) !important;
 }
 
-/* Top title */
+/* Header & Title */
+#header-row {
+    border-bottom: 1px solid var(--border-color);
+    padding: 6px 12px !important;
+    align-items: center;
+    overflow: hidden !important;
+}
+
+#app-title,
+#app-title > div,
+#app-title .prose {
+    overflow: hidden !important;
+    height: auto !important;
+    max-height: none !important;
+}
+
 #app-title h2 {
     font-size: 20px !important;
     font-weight: 700 !important;
     color: var(--text-main) !important;
     margin: 0 !important;
+    line-height: 1.3 !important;
+    overflow: hidden !important;
 }
 
 /* Sidebar */
 #sidebar {
     background: var(--bg-sidebar) !important;
     border-right: 1px solid var(--border-color);
-    padding: 12px 12px !important;
-    min-height: calc(100vh - 20px) !important;
+    padding: 10px 12px !important;
+    max-height: calc(100vh - 18px) !important;
+    overflow-y: auto !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: flex-start !important;
+    gap: 6px !important;
 }
 
-#sidebar-logo {
-    font-size: 16px !important;
+#sidebar-logo,
+#sidebar-logo > div {
+    font-size: 15px !important;
     font-weight: 700;
     color: var(--text-main);
-    margin-bottom: 12px !important;
+    margin-bottom: 4px !important;
+    overflow: hidden !important;
 }
 
-/* Prevent "+ New Consultation" text wrapping/overflow */
 #new-consult-btn {
     background: var(--accent) !important;
     color: white !important;
@@ -245,7 +382,7 @@ html, body {
     padding: 0 10px !important;
     border: none !important;
     box-shadow: 0 4px 20px rgba(0,0,0,0.30);
-    height: 38px !important;
+    height: 36px !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -263,25 +400,84 @@ html, body {
     font-size: 13px !important;
     white-space: nowrap !important;
     padding: 0 10px !important;
-    height: 36px !important;
+    height: 34px !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
 }
 
+/* Compact Doctor Voice Card */
 #doctor-voice-card {
-    margin-top: 20px !important;
+    margin-top: 8px !important;
 }
 
+#doctor-voice-card .waveform-container {
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+}
+
+#doctor-voice-card .audio-controls {
+    min-height: 32px !important;
+    padding: 2px 4px !important;
+}
+
+/* Report Status Banner */
+#report-status-box,
+#report-status-box > div {
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
+
+.report-status-wait {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fbbf24;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: 8px;
+    margin-bottom: 4px;
+    line-height: 1.3;
+}
+
+.report-status-ready {
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #34d399;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: 8px;
+    margin-bottom: 4px;
+    line-height: 1.3;
+}
+
+/* Medical Report Card with Clinical Watermark Background Graphic */
 #medical-report-card {
-    margin-top: 16px !important;
+    margin-top: 8px !important;
 }
 
-/* Header */
-#header-row {
-    border-bottom: 1px solid var(--border-color);
-    padding: 6px 12px !important;
-    align-items: center;
+#medical-report-card .file-wrap,
+#medical-report-card .file-preview,
+#medical-report-card .file-upload,
+#medical-report-card > div:last-child {
+    min-height: 82px !important;
+    height: 82px !important;
+    max-height: 82px !important;
+    border: 1px solid rgba(16, 185, 129, 0.35) !important;
+    border-radius: 12px !important;
+    background-color: #0f1720 !important;
+    background-image:
+        radial-gradient(circle at 85% 20%, rgba(16, 185, 129, 0.16), transparent 55%),
+        linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 32, 0.92) 100%),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 24 24' fill='none' stroke='%2310b981' stroke-opacity='0.18' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpolyline points='14 2 14 8 20 8'/%3E%3Cline x1='12' y1='11' x2='12' y2='17'/%3E%3Cline x1='9' y1='14' x2='15' y2='14'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: right 10px center !important;
+    background-size: cover, cover, 48px 48px !important;
+    overflow: hidden !important;
 }
 
 /* Chat area */
@@ -304,6 +500,31 @@ html, body {
     background: var(--bubble-doctor) !important;
     color: var(--text-main) !important;
     border-radius: var(--radius-bubble) !important;
+}
+
+/* Compact Chat Bubble Height & Text Size */
+#chatbot .message,
+#chatbot .message-row .message {
+    padding: 6px 12px !important;
+    min-height: unset !important;
+    height: auto !important;
+    line-height: 1.35 !important;
+}
+
+#chatbot .message > div,
+#chatbot .message .prose,
+#chatbot .message p,
+#chatbot .message span {
+    font-size: 13px !important;
+    line-height: 1.35 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: unset !important;
+}
+
+#chatbot .message-wrap {
+    gap: 6px !important;
+    padding: 8px 10px !important;
 }
 
 /* Input Bar */
@@ -356,13 +577,14 @@ html, body {
 }
 
 .bottom-card-title {
-    font-size: 13.5px !important;
+    font-size: 13px !important;
     font-weight: 600 !important;
     color: var(--text-main) !important;
-    margin-bottom: 6px !important;
+    margin-bottom: 4px !important;
+    overflow: hidden !important;
 }
 
-/* Voice + Image Row (Tall enough so Drop Image Here never clips/overlaps) */
+/* Voice + Image Row */
 #voice-image-row {
     display: flex !important;
     align-items: stretch !important;
@@ -385,7 +607,6 @@ html, body {
     overflow: hidden !important;
 }
 
-/* Compact text inside Image dropzone so icon & labels don't overlap */
 #voice-image-row .upload-container .wrap,
 #voice-image-row .upload-container div {
     font-size: 12px !important;
@@ -422,28 +643,20 @@ html, body {
     border-color: var(--danger) !important;
 }
 
-/* Sidebar Medical Report Box */
-#medical-report-card .file-wrap,
-#medical-report-card .file-preview,
-#medical-report-card .file-upload {
-    min-height: 150px !important;
-    height: 150px !important;
-}
-
 /* ===========================
    Tablet & Mobile Responsive
 =========================== */
 @media (max-width: 1280px) {
     .gradio-container {
-        width: 80% !important;
-        max-width: 80% !important;
+        width: 85% !important;
+        max-width: 85% !important;
     }
 }
 
 @media (max-width: 1024px) {
     .gradio-container {
-        width: 94% !important;
-        max-width: 94% !important;
+        width: 95% !important;
+        max-width: 95% !important;
     }
 }
 
@@ -458,7 +671,7 @@ html, body {
         width: 100% !important;
         min-width: 100% !important;
         max-width: 100% !important;
-        min-height: auto !important;
+        max-height: none !important;
         border-right: none !important;
         border-bottom: 1px solid #1f2937;
         padding: 16px !important;
@@ -536,6 +749,11 @@ with gr.Blocks(
                     elem_classes="bottom-card-title"
                 )
 
+                report_status = gr.HTML(
+                    value="",
+                    elem_id="report-status-box"
+                )
+
                 medical_report = gr.File(
                     label="Medical Report",
                     show_label=False
@@ -596,7 +814,7 @@ with gr.Blocks(
             clear_btn = gr.Button("Clear", elem_id="clear-btn")
 
     # -----------------------------
-    # Events
+    # Events (show_progress="full" keeps Gradio's processing sign visible on every turn)
     # -----------------------------
 
     send_btn.click(
@@ -612,8 +830,10 @@ with gr.Blocks(
             chat_state,
             patient_text,
             doctor_voice,
-            medical_report
-        ]
+            medical_report,
+            report_status
+        ],
+        show_progress="full"
     )
 
     patient_text.submit(
@@ -629,8 +849,10 @@ with gr.Blocks(
             chat_state,
             patient_text,
             doctor_voice,
-            medical_report
-        ]
+            medical_report,
+            report_status
+        ],
+        show_progress="full"
     )
 
     clear_btn.click(
@@ -640,7 +862,8 @@ with gr.Blocks(
             chat_state,
             patient_text,
             doctor_voice,
-            medical_report
+            medical_report,
+            report_status
         ]
     )
 
@@ -651,7 +874,8 @@ with gr.Blocks(
             chat_state,
             patient_text,
             doctor_voice,
-            medical_report
+            medical_report,
+            report_status
         ]
     )
 
