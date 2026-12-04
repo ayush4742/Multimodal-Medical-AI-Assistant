@@ -33,73 +33,62 @@ Dont respond as an AI model in markdown, your answer should mimic that of an act
 Keep your answer concise (max 2 sentences). No preamble, start your answer right away please. make the interface like gpt"""
 
 
-
-
-
 # ---------------- UI ---------------- #
 # -----------------------------
 # Chat Handler
 # -----------------------------
 
 def send_message(
-
     patient_text,
-
     audio_filepath,
-
     image_filepath,
-
     history
-
 ):
-
     if history is None:
-
         history = []
 
     # -----------------------------
     # Validation
     # -----------------------------
-
     if (
-
         (patient_text is None or patient_text.strip() == "")
-
         and
-
         audio_filepath is None
-
     ):
-
         return (
-
             history,
-
             history,
-
             "",
-
             None,
-
             None
-
         )
 
     # -----------------------------
     # Doctor Engine
     # -----------------------------
+    try:
+        result = doctor_engine.run(
+            patient_text=patient_text,
+            audio_path=audio_filepath,
+            image_path=image_filepath,
+            system_prompt=system_prompt
+        )
+    except Exception as e:
+        print(f"[DOCTOR ENGINE ERROR] {e}")
+        user_msg = patient_text.strip() if patient_text else "[Voice Message]"
+        history.append({"role": "user", "content": user_msg})
+        history.append({
+            "role": "assistant",
+            "content": "Sorry, I encountered a temporary server issue while processing your request. Please try sending your message again."
+        })
+        return (
+            history,
+            history,
+            "",
+            None,
+            None
+        )
 
-    result = doctor_engine.run(
-
-        patient_text=patient_text,
-
-        audio_path=audio_filepath,
-
-        image_path=image_filepath,
-
-        system_prompt=system_prompt
-
-    )
     print("=" * 50)
     print(result)
     print(type(result))
@@ -108,24 +97,17 @@ def send_message(
     # -----------------------------
     # Patient Bubble
     # -----------------------------
-
     history.append(
-
         {
-
             "role": "user",
-
-            "content": result["patient"]
-
+            "content": result.get("patient", patient_text or "")
         }
-
     )
 
     # -----------------------------
     # Doctor Bubble
     # -----------------------------
-
-    doctor_reply = result["doctor"]
+    doctor_reply = result.get("doctor", "")
 
     if isinstance(doctor_reply, dict):
         doctor_reply = doctor_reply.get("message", str(doctor_reply))
@@ -138,17 +120,26 @@ def send_message(
     )
 
     # -----------------------------
+    # Safe File Path Validation
+    # (Prevents Gradio Audio/File 'Error' badges on missing or 0-byte files)
+    # -----------------------------
+    audio_out = result.get("audio")
+    if not audio_out or not os.path.exists(audio_out) or os.path.getsize(audio_out) == 0:
+        audio_out = None
+
+    report_out = result.get("report")
+    if not report_out or not os.path.exists(report_out) or os.path.getsize(report_out) == 0:
+        report_out = None
+
+    # -----------------------------
     # Return
     # -----------------------------
-
     return (
-
         history,
         history,
         "",
-        result.get("audio"),
-        result.get("report")
-
+        audio_out,
+        report_out
     )
 
 
@@ -157,25 +148,19 @@ def send_message(
 # -----------------------------
 
 def clear_chat():
-
     # Backend Memory Reset
     clear_history()
-
     consultation_manager.reset()
 
     return (
-
         [],
-
         [],
-
         "",
-
         None,
-
         None
-
     )
+
+
 # -----------------------------
 # ChatGPT Style UI
 # -----------------------------
@@ -198,7 +183,7 @@ CUSTOM_CSS = """
     --radius-bubble: 16px;
 }
 
-* {
+- {
     font-family: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif !important;
 }
 
@@ -286,9 +271,6 @@ body, .gradio-container {
     border-radius: var(--radius-bubble) !important;
 }
 
-/* Input bar */
-/* Input Bar */
-/* Input Bar */
 /* Input Bar */
 #input-bar{
     display:flex !important;
@@ -752,31 +734,13 @@ with gr.Blocks(
                     label="Medical Image"
                 )
 
-            # BOTTOM CARDS
-            # with gr.Row():
-
-                # with gr.Column(elem_classes="bottom-card"):
-                #     gr.Markdown("🔊 **Doctor's Voice**", elem_classes="bottom-card-title")
-                #     doctor_voice = gr.Audio(
-                #         label="Doctor Voice",
-                #         interactive=False,
-                #         show_label=False
-                #     )
-
-                # with gr.Column(elem_classes="bottom-card"):
-                #     gr.Markdown("📄 **Medical Report**", elem_classes="bottom-card-title")
-                #     medical_report = gr.File(
-                #         label="Medical Report",
-                #         show_label=False
-                #     )
-
             clear_btn = gr.Button("Clear", elem_id="clear-btn")
 
     # -----------------------------
     # Events
     # -----------------------------
 
-    # Send Button
+    # Send Button (queue enabled so Render doesn't time out the HTTP request)
     send_btn.click(
         fn=send_message,
         inputs=[
@@ -791,11 +755,10 @@ with gr.Blocks(
             patient_text,
             doctor_voice,
             medical_report
-        ],
-        queue=False
+        ]
     )
 
-    # Press Enter to Send
+    # Press Enter to Send (queue enabled)
     patient_text.submit(
         fn=send_message,
         inputs=[
@@ -810,8 +773,7 @@ with gr.Blocks(
             patient_text,
             doctor_voice,
             medical_report
-        ],
-        queue=False
+        ]
     )
 
     clear_btn.click(
@@ -825,8 +787,7 @@ with gr.Blocks(
         ]
     )
 
-    # Visual-only sidebar buttons (no backend logic attached, purely cosmetic
-    # shortcuts that reuse the existing Clear functionality so nothing breaks)
+    # Visual-only sidebar buttons
     new_consult_btn_visual.click(
         fn=clear_chat,
         outputs=[
@@ -839,13 +800,13 @@ with gr.Blocks(
     )
 
 
-
 # -----------------------------
 # Launch
 # -----------------------------
 
+demo.queue(default_concurrency_limit=2)
 demo.launch(
     server_name="0.0.0.0",
     server_port=int(os.environ.get("PORT", 7860)),
-    debug=True
+    debug=False
 )
