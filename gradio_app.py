@@ -121,7 +121,6 @@ def send_message(
 
     # -----------------------------
     # Safe File Path Validation
-    # (Prevents Gradio Audio/File 'Error' badges on missing or 0-byte files)
     # -----------------------------
     audio_out = result.get("audio")
     if not audio_out or not os.path.exists(audio_out) or os.path.getsize(audio_out) == 0:
@@ -148,7 +147,6 @@ def send_message(
 # -----------------------------
 
 def clear_chat():
-    # Backend Memory Reset
     clear_history()
     consultation_manager.reset()
 
@@ -162,11 +160,12 @@ def clear_chat():
 
 
 # -----------------------------
-# ChatGPT Style UI
+# ChatGPT Style UI (65% Width Centered, Zero Text Overflow)
 # -----------------------------
 
 CUSTOM_CSS = """
 :root {
+    --bg-outer: #070a0e;
     --bg-main: #0b0f14;
     --bg-sidebar: #0b1117;
     --bg-card: #11161d;
@@ -178,50 +177,78 @@ CUSTOM_CSS = """
     --bubble-doctor: #151b23;
     --bubble-user: #0f8a6f;
     --danger: #ef4444;
-    --radius-btn: 12px;
-    --radius-input: 14px;
-    --radius-bubble: 16px;
+    --radius-btn: 10px;
+    --radius-input: 12px;
+    --radius-bubble: 14px;
 }
 
-- {
+* {
     font-family: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif !important;
+    box-sizing: border-box !important;
 }
 
-body, .gradio-container {
+html, body {
+    background: var(--bg-outer) !important;
+    color: var(--text-main) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 100vh !important;
+}
+
+/* Centered 65% Width & 100% Height Container */
+.gradio-container {
     background: var(--bg-main) !important;
     color: var(--text-main) !important;
+    width: 65% !important;
+    max-width: 65% !important;
+    min-height: 100vh !important;
+    margin: 0 auto !important;
+    padding: 8px 14px !important;
+    border-left: 1px solid var(--border-color) !important;
+    border-right: 1px solid var(--border-color) !important;
 }
 
 /* Top title */
-#app-title h1 {
-    font-size: 28px;
-    font-weight: 700;
-    color: var(--text-main);
-    margin: 0;
+#app-title h2 {
+    font-size: 20px !important;
+    font-weight: 700 !important;
+    color: var(--text-main) !important;
+    margin: 0 !important;
 }
 
 /* Sidebar */
 #sidebar {
     background: var(--bg-sidebar) !important;
     border-right: 1px solid var(--border-color);
-    padding: 20px 16px;
-    min-height: 100vh;
+    padding: 12px 12px !important;
+    min-height: calc(100vh - 20px) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
 }
 
 #sidebar-logo {
-    font-size: 18px;
+    font-size: 16px !important;
     font-weight: 700;
     color: var(--text-main);
-    margin-bottom: 20px;
+    margin-bottom: 12px !important;
 }
 
+/* Prevent "+ New Consultation" text wrapping/overflow */
 #new-consult-btn {
     background: var(--accent) !important;
     color: white !important;
     border-radius: var(--radius-btn) !important;
     font-weight: 600 !important;
+    font-size: 13px !important;
+    white-space: nowrap !important;
+    padding: 0 10px !important;
     border: none !important;
     box-shadow: 0 4px 20px rgba(0,0,0,0.30);
+    height: 38px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
 }
 
 #new-consult-btn:hover {
@@ -233,21 +260,27 @@ body, .gradio-container {
     color: var(--text-secondary) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: var(--radius-btn) !important;
-    text-align: left !important;
+    font-size: 13px !important;
+    white-space: nowrap !important;
+    padding: 0 10px !important;
+    height: 36px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
 }
 
-#doctor-info-card {
-    background: var(--bg-card) !important;
-    border: 1px solid var(--border-color) !important;
-    border-radius: var(--radius-input) !important;
-    padding: 14px !important;
-    margin-top: 24px;
+#doctor-voice-card {
+    margin-top: 20px !important;
+}
+
+#medical-report-card {
+    margin-top: 16px !important;
 }
 
 /* Header */
 #header-row {
     border-bottom: 1px solid var(--border-color);
-    padding: 14px 24px;
+    padding: 6px 12px !important;
     align-items: center;
 }
 
@@ -257,6 +290,8 @@ body, .gradio-container {
     border: 1px solid var(--border-color) !important;
     border-radius: var(--radius-bubble) !important;
     box-shadow: 0 4px 20px rgba(0,0,0,0.30);
+    height: 48vh !important;
+    min-height: 300px !important;
 }
 
 #chatbot .message.user {
@@ -272,136 +307,104 @@ body, .gradio-container {
 }
 
 /* Input Bar */
-#input-bar{
-    display:flex !important;
-    align-items:center !important;
-    gap:12px !important;
-
-    background:#11161d !important;
-    border:1px solid var(--border-color) !important;
-    border-radius:16px !important;
-
-    padding:8px 12px !important;
-    height:64px !important;
-    min-height:64px !important;
+#input-bar {
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    background: #11161d !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: 14px !important;
+    padding: 6px 10px !important;
+    height: 48px !important;
+    min-height: 48px !important;
 }
 
-/* Remove Gradio wrapper spacing */
-#patient-textbox{
-    margin:0 !important;
-    padding:0 !important;
-    min-height:auto !important;
-    height:auto !important;
+#patient-textbox {
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: auto !important;
+    height: auto !important;
 }
 
-/* Gradio internal textbox wrapper */
-#patient-textbox > div{
-    height:46px !important;
-    min-height:46px !important;
-    padding:0 !important;
-    margin:0 !important;
+#patient-textbox > div {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 !important;
+    margin: 0 !important;
 }
 
-/* Actual textarea */
-#patient-textbox textarea{
-    height:46px !important;
-    min-height:46px !important;
-    max-height:46px !important;
-
-    padding:10px 14px !important;
-    margin:0 !important;
-
-    line-height:24px !important;
-    resize:none !important;
-    overflow:hidden !important;
+#patient-textbox textarea {
+    height: 34px !important;
+    min-height: 34px !important;
+    max-height: 34px !important;
+    padding: 6px 12px !important;
+    margin: 0 !important;
+    line-height: 20px !important;
+    resize: none !important;
+    overflow: hidden !important;
 }
 
 /* Send Button */
-#send-btn{
-     flex:0 0 150px !important;
-    width:150px !important;
-    min-width:150px !important;
-    max-width:150px !important;
-
-    height:50px !important;
-    border-radius:12px !important;
-}
-
-/* Bottom cards */
-.bottom-card {
-    background: var(--bg-card) !important;
-    border: 1px solid var(--border-color) !important;
-    border-radius: var(--radius-input) !important;
-    padding: 16px !important;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.30);
+#send-btn {
+    flex: 0 0 110px !important;
+    width: 110px !important;
+    min-width: 110px !important;
+    max-width: 110px !important;
+    height: 34px !important;
+    border-radius: 10px !important;
+    white-space: nowrap !important;
 }
 
 .bottom-card-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text-main);
-    margin-bottom: 8px;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    color: var(--text-main) !important;
+    margin-bottom: 6px !important;
 }
 
-/* Voice + Image Row */
-
-#voice-image-row{
-    display:flex !important;
-    align-items:stretch !important;
-    gap:18px;
+/* Voice + Image Row (Tall enough so Drop Image Here never clips/overlaps) */
+#voice-image-row {
+    display: flex !important;
+    align-items: stretch !important;
+    gap: 12px !important;
 }
 
-/* Left Card */
-
-#voice-image-row > div:first-child{
-    height:180px !important;
+#voice-image-row > div:first-child,
+#voice-image-row > div:last-child,
+#voice-image-row .gradio-audio,
+#voice-image-row .gradio-image {
+    height: 150px !important;
+    min-height: 150px !important;
 }
 
-/* Right Card */
-
-#voice-image-row > div:last-child{
-    height:180px !important;
+#voice-image-row .upload-container,
+#voice-image-row .audio-container {
+    height: 116px !important;
+    min-height: 116px !important;
+    padding: 6px !important;
+    overflow: hidden !important;
 }
 
-/* Voice Component */
-
-#voice-image-row .gradio-audio{
-    height:100% !important;
-    min-height:180px !important;
+/* Compact text inside Image dropzone so icon & labels don't overlap */
+#voice-image-row .upload-container .wrap,
+#voice-image-row .upload-container div {
+    font-size: 12px !important;
+    line-height: 1.25 !important;
+    gap: 2px !important;
 }
 
-/* Image Component */
-
-#voice-image-row .gradio-image{
-    height:100% !important;
-    min-height:180px !important;
+#voice-image-row .upload-container svg {
+    width: 20px !important;
+    height: 20px !important;
+    margin-bottom: 2px !important;
 }
 
-/* Upload Box */
-
-#voice-image-row .upload-container{
-    height:150px !important;
-    min-height:150px !important;
+#voice-image-row .waveform-container {
+    min-height: 50px !important;
 }
 
-/* Audio Box */
-
-#voice-image-row .audio-container{
-    height:150px !important;
-    min-height:150px !important;
-    overflow:visible !important;
-}
-
-/* Waveform */
-
-#voice-image-row .waveform-container{
-    min-height:70px !important;
-}
-
-/* Controls */
-
-#voice-image-row .audio-controls{
-    min-height:50px !important;
+#voice-image-row .audio-controls {
+    min-height: 38px !important;
 }
 
 #clear-btn {
@@ -409,6 +412,9 @@ body, .gradio-container {
     color: var(--text-secondary) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: var(--radius-btn) !important;
+    height: 34px !important;
+    padding: 4px 12px !important;
+    margin-top: 2px !important;
 }
 
 #clear-btn:hover {
@@ -416,210 +422,69 @@ body, .gradio-container {
     border-color: var(--danger) !important;
 }
 
-.online-dot {
-    color: var(--accent);
-    font-size: 12px;
-}
-
-/* ===========================================
-   Bottom Cards
-=========================================== */
-
-.bottom-card{
-    background:#11161d !important;
-    border:1px solid #1f2937 !important;
-    border-radius:18px !important;
-    padding:18px !important;
-    min-height:230px !important;
-    display:flex !important;
-    flex-direction:column !important;
-    justify-content:flex-start !important;
-    transition:.25s ease;
-    overflow:hidden !important;
-}
-
-.bottom-card:hover{
-    border-color:#10b981 !important;
-    box-shadow:0 0 18px rgba(16,185,129,.18);
-}
-
-/* ===========================================
-   Card Title
-=========================================== */
-
-.bottom-card-title{
-    margin-bottom:14px !important;
-    font-size:18px !important;
-    font-weight:700 !important;
-    color:#f3f4f6 !important;
-}
-
-/* ===========================================
-   Audio Player
-=========================================== */
-
-.bottom-card audio{
-    width:100% !important;
-    height:54px !important;
-    border-radius:12px !important;
-}
-
-/* Audio Container */
-
-.bottom-card .audio-container{
-    flex:1;
-    display:flex !important;
-    align-items:center !important;
-    justify-content:center !important;
-    background:#1b212b !important;
-    border:1px solid #2c3746 !important;
-    border-radius:14px !important;
-    min-height:150px !important;
-    padding:12px !important;
-}
-
-/* Hide label */
-
-.bottom-card .audio-container label{
-    display:none !important;
-}
-
-/* ===========================================
-   File Component
-=========================================== */
-
-.bottom-card .file-wrap,
-.bottom-card .file-preview,
-.bottom-card .file-upload{
-    background:#1b212b !important;
-    border:1px dashed #374151 !important;
-    border-radius:14px !important;
-    min-height:150px !important;
-    display:flex !important;
-    align-items:center !important;
-    justify-content:center !important;
-    transition:.25s;
-}
-
-/* Hover */
-
-.bottom-card .file-wrap:hover,
-.bottom-card .file-upload:hover{
-    border-color:#10b981 !important;
-    background:#1d2633 !important;
-}
-
-/* File Button */
-
-.bottom-card button{
-    background:#10b981 !important;
-    color:white !important;
-    border:none !important;
-    border-radius:10px !important;
-    padding:10px 18px !important;
-    font-weight:600 !important;
-    transition:.25s;
-}
-
-.bottom-card button:hover{
-    background:#059669 !important;
-}
-
-/* Download Link */
-
-.bottom-card a{
-    color:#10b981 !important;
-    text-decoration:none !important;
-    font-weight:600 !important;
-}
-
-.bottom-card a:hover{
-    color:#34d399 !important;
-}
-
-/* ===========================================
-   Empty State
-=========================================== */
-
-.bottom-card .empty,
-.bottom-card .placeholder{
-    color:#9ca3af !important;
-    font-size:14px !important;
-}
-
-/* ===========================================
-   Responsive
-=========================================== */
-
-@media (max-width:1200px){
-
-.bottom-card{
-    min-height:200px !important;
-}
-
-.bottom-card .audio-container,
-.bottom-card .file-wrap,
-.bottom-card .file-preview{
-    min-height:130px !important;
-}
-
+/* Sidebar Medical Report Box */
+#medical-report-card .file-wrap,
+#medical-report-card .file-preview,
+#medical-report-card .file-upload {
+    min-height: 150px !important;
+    height: 150px !important;
 }
 
 /* ===========================
-   Mobile Responsive
+   Tablet & Mobile Responsive
 =========================== */
-
-@media (max-width:768px){
-
-#page-root{
-    flex-direction:column !important;
+@media (max-width: 1280px) {
+    .gradio-container {
+        width: 80% !important;
+        max-width: 80% !important;
+    }
 }
 
-#sidebar{
-    width:100% !important;
-    min-width:100% !important;
-    max-width:100% !important;
-    height:auto !important;
-    border-right:none !important;
-    border-bottom:1px solid #1f2937;
-    padding:16px !important;
+@media (max-width: 1024px) {
+    .gradio-container {
+        width: 94% !important;
+        max-width: 94% !important;
+    }
 }
 
-#main-col{
-    width:100% !important;
-}
+@media (max-width: 768px) {
+    .gradio-container {
+        width: 100% !important;
+        max-width: 100% !important;
+        border: none !important;
+    }
 
-#chat-wrapper{
-    height:55vh !important;
-}
+    #sidebar {
+        width: 100% !important;
+        min-width: 100% !important;
+        max-width: 100% !important;
+        min-height: auto !important;
+        border-right: none !important;
+        border-bottom: 1px solid #1f2937;
+        padding: 16px !important;
+    }
 
-#input-bar{
-    flex-wrap:wrap !important;
-    height:auto !important;
-}
+    #input-bar {
+        flex-wrap: wrap !important;
+        height: auto !important;
+    }
 
-#patient-textbox{
-    width:100% !important;
-}
+    #patient-textbox {
+        width: 100% !important;
+    }
 
-#send-btn{
-    width:100% !important;
-    margin-top:10px;
-}
+    #send-btn {
+        width: 100% !important;
+        margin-top: 8px;
+    }
 
-#voice-image-row{
-    flex-direction:column !important;
-}
+    #voice-image-row {
+        flex-direction: column !important;
+    }
 
-#voice-image-row > div{
-    width:100% !important;
-}
-
-.bottom-card{
-    width:100% !important;
-    margin-top:15px;
-}
-
+    #voice-image-row > div {
+        width: 100% !important;
+    }
 }
 """
 
@@ -634,7 +499,7 @@ with gr.Blocks(
         # -----------------------------
         # LEFT SIDEBAR
         # -----------------------------
-        with gr.Column(scale=1, min_width=260, elem_id="sidebar"):
+        with gr.Column(scale=1, min_width=225, elem_id="sidebar"):
 
             gr.Markdown(
                 "🩺 **AI Doctor**  \n🟢 Online",
@@ -651,12 +516,8 @@ with gr.Blocks(
                 elem_id="settings-btn"
             )
 
-            gr.Markdown("&nbsp;")
-
             # ---------------- Doctor Voice ----------------
-
             with gr.Column(elem_id="doctor-voice-card"):
-
                 gr.Markdown(
                     "🔊 **Doctor's Voice**",
                     elem_classes="bottom-card-title"
@@ -669,9 +530,7 @@ with gr.Blocks(
                 )
 
             # ---------------- Medical Report ----------------
-
             with gr.Column(elem_id="medical-report-card"):
-
                 gr.Markdown(
                     "📄 **Medical Report**",
                     elem_classes="bottom-card-title"
@@ -680,7 +539,7 @@ with gr.Blocks(
                 medical_report = gr.File(
                     label="Medical Report",
                     show_label=False
-                )      
+                )
 
         # -----------------------------
         # RIGHT CONTENT
@@ -694,7 +553,7 @@ with gr.Blocks(
             # CHAT AREA
             chatbot = gr.Chatbot(
                 label="Conversation",
-                height=450,
+                height=365,
                 type="messages",
                 elem_id="chatbot"
             )
@@ -740,7 +599,6 @@ with gr.Blocks(
     # Events
     # -----------------------------
 
-    # Send Button (queue enabled so Render doesn't time out the HTTP request)
     send_btn.click(
         fn=send_message,
         inputs=[
@@ -758,7 +616,6 @@ with gr.Blocks(
         ]
     )
 
-    # Press Enter to Send (queue enabled)
     patient_text.submit(
         fn=send_message,
         inputs=[
@@ -787,7 +644,6 @@ with gr.Blocks(
         ]
     )
 
-    # Visual-only sidebar buttons
     new_consult_btn_visual.click(
         fn=clear_chat,
         outputs=[
